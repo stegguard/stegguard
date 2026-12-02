@@ -5,6 +5,12 @@ the Python API, CLI contract, and versioned report schema.
 
 ## Unreleased
 
+## 0.6.1
+
+- Preserve text detection and watermark findings in files containing malformed
+  UTF-8. Detector findings retain their original byte offsets.
+- Add a CLI demo video and an HTML report preview to the README.
+
 ## 0.6.0
 
 - Detect text markers inside DOCX, PPTX, XLSX, EPUB, and ODT, and retain

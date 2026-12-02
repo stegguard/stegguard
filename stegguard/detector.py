@@ -444,14 +444,13 @@ def analyze_file(
 
     byte_encoding, bom = text_encoding(raw)
     bom_size = len(bom)
+    # Keep malformed UTF-8 bytes round-trippable for accurate finding offsets.
+    decode_errors = "surrogateescape" if byte_encoding == "utf-8" else "strict"
     try:
-        text = raw[bom_size:].decode(byte_encoding)
+        text = raw[bom_size:].decode(byte_encoding, errors=decode_errors)
     except UnicodeDecodeError as exc:
-        if bom:
-            results["error"] = f"Decode error: {exc}"
-            return results
-        text = raw.decode("latin-1")
-        byte_encoding = "latin-1"
+        results["error"] = f"Decode error: {exc}"
+        return results
 
     if "\0" in text:
         results["unsupported_reason"] = "Unrecognized binary content in text input."
@@ -488,7 +487,9 @@ def analyze_file(
                 break
             trailing = len(stripped) - len(stripped.rstrip(" \t"))
             first_trail = len(stripped.rstrip(" \t"))
-            trail_byte = line_byte_offset + len(stripped[:first_trail].encode(byte_encoding))
+            trail_byte = line_byte_offset + len(
+                stripped[:first_trail].encode(byte_encoding, errors=decode_errors)
+            )
             results["trailing_whitespace_lines"].append(
                 TrailingFinding(line_num, trailing, trail_byte)
             )
@@ -509,7 +510,7 @@ def analyze_file(
         for col, ch in enumerate(line, 1):
             abs_i = char_offset + col - 1
             boff = byte_offset
-            byte_offset += len(ch.encode(byte_encoding))
+            byte_offset += len(ch.encode(byte_encoding, errors=decode_errors))
             if col - 1 in standard_joiners:
                 continue
             if ch in ZERO_WIDTH_CHARS:
@@ -551,7 +552,7 @@ def analyze_file(
                 results["total_hidden"] += 1
 
         char_offset += len(line)
-        line_byte_offset += len(line.encode(byte_encoding))
+        line_byte_offset += len(line.encode(byte_encoding, errors=decode_errors))
         if limit_reached:
             break
 

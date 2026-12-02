@@ -17,7 +17,7 @@ from typing import Any, Iterator, Mapping
 from xml.etree import ElementTree
 from xml.parsers import expat
 
-from stegguard.formats import text_encoding
+from stegguard.formats import TEXT_EXTENSIONS, format_name, signature_format, text_encoding
 from stegguard.limits import (
     ResourceLimitError,
     ScanLimits,
@@ -1008,6 +1008,13 @@ def _scan_content(
         text = raw[len(bom) :].decode(encoding)
     except UnicodeDecodeError:
         text = ""
+        if (
+            encoding == "utf-8"
+            and format_name(source) in TEXT_EXTENSIONS | {""}
+            and b"\0" not in raw
+            and not signature_format(raw)
+        ):
+            text = raw[len(bom) :].decode(encoding, errors="replace")
     if text:
         findings.extend(_scan_text(text, source))
     ai_text_watermark, ai_findings = _verify_ai_text(ai_text_verifier, text, source)

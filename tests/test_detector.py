@@ -633,6 +633,35 @@ class TestAnalyzeFile(unittest.TestCase):
         finally:
             p.unlink()
 
+    def test_malformed_utf8_preserves_findings_and_byte_offsets(self):
+        raw = b"prefix\xff\n" + "p\u0430ss\u200bword\u202e".encode()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "sample.txt")
+            path.write_bytes(raw)
+            result = sd.analyze_file(path)
+
+        self.assertIsNone(result["error"])
+        for field, char in (
+            ("zero_width", "\u200b"),
+            ("homoglyphs", "\u0430"),
+            ("other_suspicious", "\u202e"),
+        ):
+            with self.subTest(char=char):
+                self.assertEqual(len(result[field]), 1)
+                finding = result[field][0]
+                self.assertEqual(finding.char, char)
+                self.assertEqual(finding.byte_off, raw.index(char.encode()))
+
+    def test_watermark_scans_malformed_utf8_markup(self):
+        from stegguard.watermark import scan_file
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "sample.html")
+            path.write_bytes(b'\xff<div style="display:none">hidden</div>')
+            result = scan_file(path)
+
+        self.assertIn("hidden_layout_style", [item["detector"] for item in result["findings"]])
+
     def test_multiple_zwc_types(self):
         p = tmp("\u200b\u200c\u200d\ufeff")
         try:

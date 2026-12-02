@@ -120,6 +120,11 @@ supported binary files, instead of `NOT_SUPPORTED`.
 The `--max-*` options still work but no longer appear in `--help`. Use `--help-all`
 to list them.
 
+#### Upgrading from 0.6.0 to 0.6.1
+
+Text detection can now report findings in malformed UTF-8, including files with
+a UTF-8 byte order mark. Detector byte offsets refer to the original file.
+
 ## Reports and schemas
 
 Machine-readable reports contain `schema_version`. Schema `1.x` may add

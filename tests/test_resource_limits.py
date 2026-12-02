@@ -55,17 +55,17 @@ def test_text_scan_memory_is_proportional_to_input_not_character_count(tmp_path)
     assert peak < 8 * 1024 * 1024
 
 
-def test_text_offsets_are_raw_byte_offsets_for_utf8_and_latin1(tmp_path):
+def test_text_offsets_are_raw_byte_offsets_for_valid_and_malformed_utf8(tmp_path):
     utf8 = tmp_path / "utf8.txt"
-    latin1 = tmp_path / "latin1.txt"
+    malformed = tmp_path / "malformed.txt"
     utf8.write_bytes("é\u200b".encode("utf-8"))
-    latin1.write_bytes(b"caf\xe9\xad")
+    malformed.write_bytes(b"caf\xe9\xad" + "\u200b".encode("utf-8"))
 
     utf8_result = analyze_file(utf8)
-    latin1_result = analyze_file(latin1)
+    malformed_result = analyze_file(malformed)
 
     assert utf8_result["zero_width"][0].byte_off == 2
-    assert latin1_result["zero_width"][0].byte_off == 4
+    assert [finding.byte_off for finding in malformed_result["zero_width"]] == [5]
 
 
 def _run_cli(*arguments: str) -> subprocess.CompletedProcess[str]:

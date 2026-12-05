@@ -29,7 +29,7 @@
 
 ---
 
-Hidden content rarely shows up in one neat format. It can be an **invisible zero-width prompt injection** inside a resume or markdown doc, a **Cyrillic homoglyph or bidi override** slipped into a pull request (`pаypal`), trailing whitespace channels, bytes appended after a PNG or JPEG, or a **C2PA Content Credential** that was never cryptographically verified.
+Hidden content rarely shows up in one neat format. It can be an **invisible zero-width prompt injection** inside a resume or markdown doc, an **emoji-smuggled payload** hidden via Variation Selectors or Unicode Tags (`😊`, `🏴`), a **Cyrillic homoglyph or bidi override** slipped into a pull request (`pаypal`), trailing whitespace channels, bytes appended after a PNG or JPEG, or a **C2PA Content Credential** that was never cryptographically verified.
 
 Most tools handle one of those cases. StegGuard gives them one offline workflow:
 
@@ -143,7 +143,7 @@ stegguard detect suspicious.py
 # Recursively scan a repository and emit JSON + HTML reports
 stegguard detect ./repo -r --no-venv --json findings.json --html report.html
 
-# Decode hidden channels (zero-width, whitespace, line endings, metadata, pixel LSB)
+# Decode hidden channels (zero-width, variation selectors, Unicode tags, whitespace, line endings, metadata, pixel LSB)
 stegguard decode suspicious.txt
 
 # Write a sanitized copy with hashes, change counts, and unified diff
@@ -209,7 +209,7 @@ jobs:
 
 | Capability | StegGuard | `exiftool` | `steghide` | `c2patool` | Ad-hoc regex |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Zero-width, bidi & homoglyphs | Yes | — | — | — | Partial |
+| Zero-width, emoji smuggling, bidi & homoglyphs | Yes | — | — | — | Partial |
 | Whitespace & line-ending channels | Yes | — | — | — | Partial |
 | Media LSB, WAV & container structure | Yes | Metadata | Embed/extract | — | — |
 | C2PA manifest inspection & validation | Yes* | Partial | — | Yes | — |
@@ -225,6 +225,7 @@ jobs:
 
 ### Text & source files
 - Zero-width and invisible Unicode characters
+- Emoji and Unicode smuggling via Variation Selectors (`U+FE00`–`U+FE0F`, `U+E0100`–`U+E01EF`) and Unicode Tags (`U+E0000`–`U+E007F`), with context-aware allowlisting for legitimate single emoji presentation selectors, CJK IVS, standard ZWJ sequences, and RGI subdivision flags
 - Bidirectional controls (Trojan Source) and suspicious formatting characters
 - Cyrillic and Greek homoglyphs
 - Trailing-space and tab channels (including SNOW-style patterns)
@@ -262,7 +263,7 @@ Detection categories stay strictly separate: an LSB anomaly is never reported as
 
 Sanitization rewrites validated plain-text `.txt` and `.log` files (UTF-8 or BOM-marked UTF-16) and leaves originals untouched unless both `--in-place` and `--confirm` are passed.
 
-- **`conservative` profile (default):** Removes hidden characters only where they have no legitimate use — preserves non-Latin scripts (e.g., Russian), emoji ZWJ sequences, Persian/Hindi joiners, and consistent CRLF, while still repairing mixed-script lookalikes (`pаypal` -> `paypal`). Anything preserved is flagged in `warnings`.
+- **`conservative` profile (default):** Removes hidden characters only where they have no legitimate use — preserves non-Latin scripts (e.g., Russian), standard Unicode 16.0 emoji ZWJ sequences, single emoji presentation selectors, CJK IVS, RGI subdivision flag tags, Persian/Hindi joiners, and consistent CRLF, while stripping smuggled variation-selector/tag payloads and spoofed emoji-ZWJ chains and repairing mixed-script lookalikes (`pаypal` -> `paypal`). Anything preserved is flagged in `warnings`.
 - **`destructive` profile:** Strips all target channels even when it may alter legitimate text (`stegguard sanitize suspicious.txt --profile destructive`).
 - **Selective channels:** Repeat `--channel` with `zero_width`, `bidi`, `homoglyphs`, `trailing_whitespace`, or `line_endings`.
 
@@ -275,15 +276,16 @@ Every JSON report includes `sanitization_status` (`SANITIZED`, `PARTIAL`, `NOT_S
 All core workflows are available as Python functions returning JSON-compatible dictionaries:
 
 ```python
-from stegguard import analyze_file, decode_file, sanitize_file, scan_file
+from stegguard import analyze_file, analyze_text, decode_file, sanitize_file, scan_file
 
 detection = analyze_file("suspicious.txt")
+in_memory = analyze_text("Looks fine 😊...")
 decoded = decode_file("suspicious.txt")
 sanitized = sanitize_file("suspicious.txt")
 watermarks = scan_file("image.png")
 ```
 
-Machine-readable reports carry `schema_version` matching the packaged `stegguard/schemas/report-v1.schema.json` contract.
+Latest release: **v0.7.0** — see [CHANGELOG.md](https://github.com/stegguard/stegguard/blob/main/CHANGELOG.md) for release notes. Machine-readable reports carry `schema_version` matching the packaged `stegguard/schemas/report-v1.schema.json` contract.
 
 ---
 

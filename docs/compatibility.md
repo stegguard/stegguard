@@ -85,7 +85,7 @@ before treating `clean` as conclusive.
 
 | Channel | `conservative` (default) | `destructive` |
 | --- | --- | --- |
-| `zero_width` | Keeps emoji joiners, joiners between letters of scripts that use them, zero-width spaces in unspaced scripts, direction marks beside right-to-left text, and a leading byte order mark. Removes the rest | Removes all |
+| `zero_width` | Keeps standard emoji ZWJ sequences, single emoji presentation selectors, single CJK Ideographic Variation Sequences, RGI subdivision flag tags, joiners between letters of scripts that use them, zero-width spaces in unspaced scripts, direction marks beside right-to-left text, and a leading byte order mark. Removes the rest | Removes all |
 | `bidi` | Removes all | Removes all |
 | `homoglyphs` | Replaces lookalikes only inside words otherwise made of Latin letters | Replaces all, including in non-Latin words |
 | `trailing_whitespace` | Removes it | Removes all |
@@ -124,6 +124,17 @@ to list them.
 
 Text detection can now report findings in malformed UTF-8, including files with
 a UTF-8 byte order mark. Detector byte offsets refer to the original file.
+
+#### Upgrading from 0.6.1 to 0.7.0
+
+Text, binary metadata, document XML, and ZIP comment scans now flag smuggled
+Variation Selectors (`U+FE00`–`U+FE0F`, `U+E0100`–`U+E01EF`) and Unicode Tags
+(`U+E0000`–`U+E007F`) while allowing legitimate single presentation selectors,
+CJK Ideographic Variation Sequences, standard emoji ZWJ sequences, and RGI
+subdivision flags. `decode_file()` adds `variation_selectors` and
+`unicode_tags` result fields, `stegguard.analyze_text()` is exported for
+in-memory text inspection, and `sanitize --profile conservative` strips
+non-standard emoji-ZWJ chains.
 
 ## Reports and schemas
 

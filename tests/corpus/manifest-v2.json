@@ -298,6 +298,36 @@
       "content": "a\u200db"
     },
     {
+      "id": "unicode-emoji-legitimate-vs-flag",
+      "family": "TEXT",
+      "filename": "emoji-flag.txt",
+      "encoding": "utf-8",
+      "expected_detected": false,
+      "origin": "StegGuard synthetic fixture",
+      "license": "Apache-2.0",
+      "content": "\u2764\ufe0f \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f"
+    },
+    {
+      "id": "unicode-emoji-vs-smuggling",
+      "family": "TEXT",
+      "filename": "emoji-vs.txt",
+      "encoding": "utf-8",
+      "expected_detected": true,
+      "origin": "StegGuard synthetic fixture",
+      "license": "Apache-2.0",
+      "content": "\ud83d\ude0a\udb40\udd58\udb40\udd59"
+    },
+    {
+      "id": "unicode-emoji-tag-smuggling",
+      "family": "TEXT",
+      "filename": "emoji-tag.txt",
+      "encoding": "utf-8",
+      "expected_detected": true,
+      "origin": "StegGuard synthetic fixture",
+      "license": "Apache-2.0",
+      "content": "\ud83c\udff4\udb40\udc68\udb40\udc69\udb40\udc7f"
+    },
+    {
       "id": "layout-markdown",
       "family": "LAYOUT",
       "filename": "visible.md",

@@ -19,11 +19,11 @@ from typing import Any, Callable
 
 from stegguard.detector import (
     LSB_FORMATS,
-    ZERO_WIDTH_CHARS,
     _load_image_pixels,
     _load_pixels_png,
     analyze_lsb_image,
     attempt_decode_zero_width,
+    iter_suspicious_invisible_chars,
 )
 from stegguard.limits import ResourceLimitError, ScanLimits, decompress_limited
 
@@ -121,7 +121,10 @@ class _Fields:
                 "truncated": len(value) > _MAX_VALUE_CHARS,
             }
         )
-        hidden = [SimpleNamespace(char=char) for char in value if char in ZERO_WIDTH_CHARS]
+        hidden = [
+            SimpleNamespace(char=char, abs_i=index)
+            for index, char, _ in iter_suspicious_invisible_chars(value)
+        ]
         decoded = attempt_decode_zero_width(hidden)
         if decoded:
             self.zero_width_decoded.append(

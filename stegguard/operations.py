@@ -64,9 +64,7 @@ _HOMOGLYPH_REPLACEMENTS: dict[str, str | int | None] = {
     char: details[1] for char, details in HOMOGLYPH_CHARS.items()
 }
 _ZERO_WIDTH_PATTERN = re.compile(
-    "["
-    + "".join(ZERO_WIDTH_CHARS)
-    + "\ufe00-\ufe0f\U000e0000-\U000e007f\U000e0100-\U000e01ef]"
+    "[" + "".join(ZERO_WIDTH_CHARS) + "\ufe00-\ufe0f\U000e0000-\U000e007f\U000e0100-\U000e01ef]"
 )
 _WORD_PATTERN = re.compile(r"[^\W\d_]+")
 _MARKDOWN_SUFFIXES = {".md", ".markdown", ".mdown", ".mkd", ".mdx"}

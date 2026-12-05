@@ -73,16 +73,27 @@ def _make_png(chunks: list[tuple[bytes, bytes]]) -> bytes:
         ("red_heart_fe0f", "I \u2764\ufe0f Python\n"),
         ("heart_text_fe0e", "Text heart \u2764\ufe0e here\n"),
         ("smiling_face", "Hello \u263a\ufe0f and \u263a\ufe0e\n"),
-        ("misc_symbols_fe0f", "\u2600\ufe0f \u2708\ufe0f \u26a0\ufe0f \u00a9\ufe0f \u00ae\ufe0f \u2122\ufe0f \u2139\ufe0f\n"),
-        ("punctuation_cjk_symbols", "\u203c\ufe0f \u2049\ufe0f \u3030\ufe0f \u303d\ufe0f \u3297\ufe0f \u3299\ufe0f\n"),
-        ("keycap_emojis", "#\ufe0f\u20e3 *\ufe0f\u20e3 0\ufe0f\u20e3 1\ufe0f\u20e3 9\ufe0f\u20e3\n"),
+        (
+            "misc_symbols_fe0f",
+            "\u2600\ufe0f \u2708\ufe0f \u26a0\ufe0f \u00a9\ufe0f \u00ae\ufe0f \u2122\ufe0f \u2139\ufe0f\n",
+        ),
+        (
+            "punctuation_cjk_symbols",
+            "\u203c\ufe0f \u2049\ufe0f \u3030\ufe0f \u303d\ufe0f \u3297\ufe0f \u3299\ufe0f\n",
+        ),
+        (
+            "keycap_emojis",
+            "#\ufe0f\u20e3 *\ufe0f\u20e3 0\ufe0f\u20e3 1\ufe0f\u20e3 9\ufe0f\u20e3\n",
+        ),
         ("standard_zwj_sequences", f"{FAMILY} {TECHNOLOGIST} {HEART_ON_FIRE}\n"),
         ("rgi_subdivision_flags", f"{ENGLAND_FLAG} {SCOTLAND_FLAG} {WALES_FLAG}\n"),
         ("cjk_ivs_bmp", "\u845b\U000e0100\n"),
         ("cjk_ivs_ext_b", "\U00020000\U000e0101\n"),
     ],
 )
-def test_legitimate_unicode_and_emoji_have_zero_false_positives(tmp_path: Path, label: str, content: str):
+def test_legitimate_unicode_and_emoji_have_zero_false_positives(
+    tmp_path: Path, label: str, content: str
+):
     source = tmp_path / f"{label}.txt"
     source.write_text(content, encoding="utf-8")
 
@@ -375,7 +386,9 @@ def test_cli_decode_and_sanitize_emoji_smuggling(tmp_path: Path, capsys):
 def test_binary_png_metadata_detects_and_decodes_emoji_smuggling_without_fp(tmp_path: Path):
     clean_png = tmp_path / "clean_emoji.png"
     clean_png.write_bytes(
-        _make_png([(b"tEXt", b"Comment\x00" + f"Hello \u2764\ufe0f {ENGLAND_FLAG}".encode("utf-8"))])
+        _make_png(
+            [(b"tEXt", b"Comment\x00" + f"Hello \u2764\ufe0f {ENGLAND_FLAG}".encode("utf-8"))]
+        )
     )
     clean_result = analyze_binary_file(clean_png)
     assert clean_result["total_hidden"] == 0
@@ -387,8 +400,7 @@ def test_binary_png_metadata_detects_and_decodes_emoji_smuggling_without_fp(tmp_
             [
                 (
                     b"tEXt",
-                    b"Comment\x00"
-                    + f"\U0001f60a{_vs_encode('png-secret')}".encode("utf-8"),
+                    b"Comment\x00" + f"\U0001f60a{_vs_encode('png-secret')}".encode("utf-8"),
                 )
             ]
         )
@@ -491,4 +503,3 @@ def test_analyze_text_detects_emoji_smuggling_and_respects_limits():
 
     nul = analyze_text("a\x00b")
     assert nul["unsupported_reason"] == "NUL is unsupported in plain text."
-

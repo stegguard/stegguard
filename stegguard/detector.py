@@ -92,9 +92,7 @@ _RGI_EMOJI_TAG_SEQUENCES = (
     "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
     "\U0001f3f4\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f",
 )
-_RGI_EMOJI_TAG_PATTERN = re.compile(
-    "|".join(re.escape(seq) for seq in _RGI_EMOJI_TAG_SEQUENCES)
-)
+_RGI_EMOJI_TAG_PATTERN = re.compile("|".join(re.escape(seq) for seq in _RGI_EMOJI_TAG_SEQUENCES))
 _RGI_EMOJI_TAG_BYTES_PATTERN = re.compile(
     b"|".join(re.escape(seq.encode("utf-8")) for seq in _RGI_EMOJI_TAG_SEQUENCES)
 )
@@ -865,9 +863,7 @@ def attempt_decode_variation_selectors(occurrences: list) -> str:
             return decoded
 
     # Fallback: binary encoding using U+FE0E=0, U+FE0F=1.
-    bits = "".join(
-        "0" if ch == "\ufe0e" else "1" for ch in chars if ch in ("\ufe0e", "\ufe0f")
-    )
+    bits = "".join("0" if ch == "\ufe0e" else "1" for ch in chars if ch in ("\ufe0e", "\ufe0f"))
     if len(bits) >= 8:
         raw = bytes(int(bits[i : i + 8], 2) for i in range(0, len(bits) - 7, 8))
         try:

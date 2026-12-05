@@ -64,6 +64,79 @@ ZERO_WIDTH_CHARS = {
     "\u00ad": "Soft Hyphen",
 }
 
+VARIATION_SELECTOR_CHARS: dict[str, str] = {
+    **{chr(cp): f"Variation Selector-{cp - 0xFE00 + 1}" for cp in range(0xFE00, 0xFE10)},
+    **{chr(cp): f"Variation Selector-{cp - 0xE0100 + 17}" for cp in range(0xE0100, 0xE01F0)},
+}
+
+UNICODE_TAG_CHARS: dict[str, str] = {
+    chr(cp): (
+        "Language Tag"
+        if cp == 0xE0001
+        else "Cancel Tag"
+        if cp == 0xE007F
+        else unicodedata.name(chr(cp), f"Tag Character U+{cp:04X}").title()
+    )
+    for cp in range(0xE0000, 0xE0080)
+}
+
+INVISIBLE_UNICODE_CHARS: dict[str, str] = {
+    **ZERO_WIDTH_CHARS,
+    **VARIATION_SELECTOR_CHARS,
+    **UNICODE_TAG_CHARS,
+}
+
+# Only England, Scotland, and Wales are RGI Unicode emoji subdivision flag tag sequences.
+_RGI_EMOJI_TAG_SEQUENCES = (
+    "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f",
+    "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+    "\U0001f3f4\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f",
+)
+_RGI_EMOJI_TAG_PATTERN = re.compile("|".join(re.escape(seq) for seq in _RGI_EMOJI_TAG_SEQUENCES))
+_RGI_EMOJI_TAG_BYTES_PATTERN = re.compile(
+    b"|".join(re.escape(seq.encode("utf-8")) for seq in _RGI_EMOJI_TAG_SEQUENCES)
+)
+
+_EMOJI_VS_BASE_RANGES = (
+    (0x00A9, 0x00A9),  # Copyright sign
+    (0x00AE, 0x00AE),  # Registered sign
+    (0x203C, 0x203C),  # Double exclamation mark
+    (0x2049, 0x2049),  # Exclamation question mark
+    (0x2122, 0x2122),  # Trade mark sign
+    (0x2139, 0x2139),  # Information source
+    (0x2190, 0x2BFF),  # Arrows, Technical, Enclosed, Geometric, Misc Symbols, Dingbats
+    (0x3030, 0x3030),  # Wavy dash
+    (0x303D, 0x303D),  # Part alternation mark
+    (0x3297, 0x3297),  # Circled ideograph congratulation
+    (0x3299, 0x3299),  # Circled ideograph secret
+    (0x1F000, 0x1FAFF),  # SMP Emoji, Pictographs, and Symbols
+)
+_CJK_IDEOGRAPH_RANGES = (
+    (0x3400, 0x4DBF),  # CJK Extension A
+    (0x4E00, 0x9FFF),  # CJK Unified Ideographs
+    (0xF900, 0xFAFF),  # CJK Compatibility Ideographs
+    (0x20000, 0x2A6DF),  # CJK Extension B
+    (0x2A700, 0x2B73F),  # CJK Extension C
+    (0x2B740, 0x2B81F),  # CJK Extension D
+    (0x2B820, 0x2CEAF),  # CJK Extension E
+    (0x2CEB0, 0x2EBEF),  # CJK Extension F
+    (0x2EBF0, 0x2EE5F),  # CJK Extension I
+    (0x2F800, 0x2FA1F),  # CJK Compatibility Ideographs Supplement
+    (0x30000, 0x3134F),  # CJK Extension G
+    (0x31350, 0x323AF),  # CJK Extension H
+)
+_KEYCAP_BASES = frozenset("#*0123456789")
+
+# UTF-8 byte patterns for Unicode Tags (U+E0000-U+E007F) and Variation Selectors
+# (U+FE00-U+FE0F, U+E0100-U+E01EF).
+_BINARY_VS_RE = re.compile(
+    rb"\xef\xb8[\x80-\x8f]|\xf3\xa0(?:[\x84-\x86][\x80-\xbf]|\x87[\x80-\xaf])"
+)
+_BINARY_SMUGGLE_RE = re.compile(
+    rb"\xf3\xa0(?:[\x80-\x81][\x80-\xbf]|[\x84-\x86][\x80-\xbf]|\x87[\x80-\xaf])"
+    rb"|\xef\xb8[\x80-\x8f]"
+)
+
 HOMOGLYPH_CHARS = {
     "\u0430": ("а", "a", "Cyrillic а"),
     "\u0435": ("е", "e", "Cyrillic е"),
@@ -365,6 +438,39 @@ def analyze_binary_file(
                 pos = idx + 1
             if limit_reached:
                 break
+        if not limit_reached and (b"\xf3\xa0" in segment or b"\xef\xb8" in segment):
+            flag_tag_offsets: set[int] = set()
+            if b"\xf0\x9f\x8f\xb4" in segment:
+                for flag_match in _RGI_EMOJI_TAG_BYTES_PATTERN.finditer(segment):
+                    flag_tag_offsets.update(range(flag_match.start() + 4, flag_match.end(), 4))
+            for match in _BINARY_SMUGGLE_RE.finditer(segment):
+                idx = match.start()
+                seq = match.group()
+                if idx in flag_tag_offsets:
+                    continue
+                if seq in (b"\xef\xb8\x8e", b"\xef\xb8\x8f"):
+                    # Only flag U+FE0E/U+FE0F in binary metadata when consecutive with
+                    # another variation selector to avoid false positives on normal emoji.
+                    prev_is_vs = bool(
+                        (idx >= 3 and _BINARY_VS_RE.fullmatch(segment[idx - 3 : idx]))
+                        or (idx >= 4 and _BINARY_VS_RE.fullmatch(segment[idx - 4 : idx]))
+                    )
+                    next_is_vs = bool(_BINARY_VS_RE.match(segment, match.end()))
+                    if not (prev_is_vs or next_is_vs):
+                        continue
+                file_off = range_start + idx
+                if file_off not in seen:
+                    if results["total_hidden"] >= policy.max_findings:
+                        results["error"] = f"max_findings exceeded: limit is {policy.max_findings}"
+                        limit_reached = True
+                        break
+                    seen.add(file_off)
+                    ch = seq.decode("utf-8")
+                    name = INVISIBLE_UNICODE_CHARS.get(ch, f"U+{ord(ch):04X}")
+                    ctx_raw = raw[max(0, file_off - 25) : min(size, file_off + len(seq) + 25)]
+                    context = "".join(chr(b) if 32 <= b < 127 else "\xb7" for b in ctx_raw)
+                    results["binary_hits"].append(BinaryHit(file_off, "ZWC", ch, name, context))
+                    results["total_hidden"] += 1
         if limit_reached:
             break
 
@@ -383,6 +489,71 @@ def _standard_emoji_sequences() -> re.Pattern[str]:
     return re.compile("|".join(re.escape(s) for s in sorted(sequences, key=len, reverse=True)))
 
 
+def _in_codepoint_ranges(char: str, ranges: tuple[tuple[int, int], ...]) -> bool:
+    if not char:
+        return False
+    cp = ord(char)
+    return any(low <= cp <= high for low, high in ranges)
+
+
+def standard_emoji_joiner_indices(text: str) -> set[int]:
+    """Return string indices of U+200D joiners inside standard RGI emoji ZWJ sequences."""
+    if "\u200d" not in text:
+        return set()
+    return {
+        match.start() + index
+        for match in _standard_emoji_sequences().finditer(text)
+        for index, char in enumerate(match.group())
+        if char == "\u200d"
+    }
+
+
+def standard_emoji_tag_indices(text: str) -> set[int]:
+    """Return string indices of Unicode tag characters inside RGI flag tag sequences."""
+    if "\U0001f3f4" not in text:
+        return set()
+    return {
+        match.start() + index
+        for match in _RGI_EMOJI_TAG_PATTERN.finditer(text)
+        for index, char in enumerate(match.group())
+        if char in UNICODE_TAG_CHARS
+    }
+
+
+def is_legitimate_variation_selector(text: str, index: int) -> bool:
+    """Return whether the variation selector at index is a single legitimate Unicode sequence."""
+    char = text[index]
+    if char not in VARIATION_SELECTOR_CHARS or index == 0:
+        return False
+    before = text[index - 1]
+    after = text[index + 1] if index + 1 < len(text) else ""
+    if before in VARIATION_SELECTOR_CHARS or after in VARIATION_SELECTOR_CHARS:
+        return False
+    if char in ("\ufe0e", "\ufe0f"):
+        if before in _KEYCAP_BASES:
+            return after == "\u20e3"
+        return _in_codepoint_ranges(before, _EMOJI_VS_BASE_RANGES)
+    if 0xE0100 <= ord(char) <= 0xE01EF:
+        return _in_codepoint_ranges(before, _CJK_IDEOGRAPH_RANGES)
+    return False
+
+
+def iter_suspicious_invisible_chars(text: str):
+    """Yield (index, char, name) for every suspicious invisible Unicode character in text."""
+    joiners = standard_emoji_joiner_indices(text)
+    flag_tags = standard_emoji_tag_indices(text)
+    for index, char in enumerate(text):
+        if char not in INVISIBLE_UNICODE_CHARS:
+            continue
+        if char == "\u200d" and index in joiners:
+            continue
+        if char in VARIATION_SELECTOR_CHARS and is_legitimate_variation_selector(text, index):
+            continue
+        if char in UNICODE_TAG_CHARS and index in flag_tags:
+            continue
+        yield index, char, INVISIBLE_UNICODE_CHARS[char]
+
+
 def analyze_file(
     filepath: Path,
     verbose: bool = False,
@@ -393,18 +564,7 @@ def analyze_file(
     Lossless images (PNG, BMP, GIF, TIFF) additionally receive LSB steganalysis.
     """
     policy = resolve_limits(limits)
-    results: dict = {
-        "schema_version": SCHEMA_VERSION,
-        "file": str(filepath),
-        "file_mode": "text",
-        "zero_width": [],
-        "homoglyphs": [],
-        "other_suspicious": [],
-        "trailing_whitespace_lines": [],
-        "mixed_line_endings": False,
-        "total_hidden": 0,
-        "error": None,
-    }
+    results = _empty_text_result(str(filepath))
 
     try:
         raw = read_limited(filepath, policy)
@@ -456,6 +616,48 @@ def analyze_file(
         results["unsupported_reason"] = "Unrecognized binary content in text input."
         return results
 
+    _inspect_text(text, byte_encoding, bom_size, decode_errors, policy, results)
+    _attach_watermark_scan(results, filepath, policy)
+    return results
+
+
+def _empty_text_result(name: str) -> dict:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "file": name,
+        "file_mode": "text",
+        "zero_width": [],
+        "homoglyphs": [],
+        "other_suspicious": [],
+        "trailing_whitespace_lines": [],
+        "mixed_line_endings": False,
+        "total_hidden": 0,
+        "error": None,
+    }
+
+
+def analyze_text(text: str, limits: ScanLimits | Mapping[str, Any] | None = None) -> dict:
+    """Inspect Unicode and whitespace in an in-memory string without file dispatch."""
+    policy = resolve_limits(limits)
+    results = _empty_text_result("")
+    if len(text) > policy.max_file_bytes or len(text.encode("utf-8")) > policy.max_file_bytes:
+        results["error"] = "Text exceeds max_file_bytes."
+        return results
+    if "\0" in text:
+        results["unsupported_reason"] = "NUL is unsupported in plain text."
+        return results
+    _inspect_text(text, "utf-8", 0, "strict", policy, results)
+    return results
+
+
+def _inspect_text(
+    text: str,
+    byte_encoding: str,
+    bom_size: int,
+    decode_errors: str,
+    policy: ScanLimits,
+    results: dict,
+) -> None:
     results["checks_run"] = ["Unicode text", "Whitespace and line endings"]
     crlf = text.count("\r\n")
     lf_only = text.count("\n") - crlf
@@ -494,26 +696,23 @@ def analyze_file(
                 TrailingFinding(line_num, trailing, trail_byte)
             )
 
-        standard_joiners = (
-            {
-                match.start() + index
-                for match in _standard_emoji_sequences().finditer(line)
-                for index, char in enumerate(match.group())
-                if char == "\u200d"
-            }
-            if "\u200d" in line
-            else set()
-        )
+        standard_joiners = standard_emoji_joiner_indices(line)
+        standard_tag_indices = standard_emoji_tag_indices(line)
 
         # Character-level scan
         byte_offset = line_byte_offset
         for col, ch in enumerate(line, 1):
-            abs_i = char_offset + col - 1
+            idx = col - 1
+            abs_i = char_offset + idx
             boff = byte_offset
             byte_offset += len(ch.encode(byte_encoding, errors=decode_errors))
-            if col - 1 in standard_joiners:
-                continue
-            if ch in ZERO_WIDTH_CHARS:
+            if ch in INVISIBLE_UNICODE_CHARS:
+                if ch == "\u200d" and idx in standard_joiners:
+                    continue
+                if ch in VARIATION_SELECTOR_CHARS and is_legitimate_variation_selector(line, idx):
+                    continue
+                if ch in UNICODE_TAG_CHARS and idx in standard_tag_indices:
+                    continue
                 if (
                     results["total_hidden"] + len(results["trailing_whitespace_lines"])
                     >= policy.max_findings
@@ -522,7 +721,7 @@ def analyze_file(
                     limit_reached = True
                     break
                 results["zero_width"].append(
-                    ZwcFinding(line_num, col, abs_i, boff, ch, ZERO_WIDTH_CHARS[ch])
+                    ZwcFinding(line_num, col, abs_i, boff, ch, INVISIBLE_UNICODE_CHARS[ch])
                 )
                 results["total_hidden"] += 1
             elif ch in HOMOGLYPH_CHARS and not single_script_prose:
@@ -555,9 +754,6 @@ def analyze_file(
         line_byte_offset += len(line.encode(byte_encoding, errors=decode_errors))
         if limit_reached:
             break
-
-    _attach_watermark_scan(results, filepath, policy)
-    return results
 
 
 def _attach_watermark_scan(
@@ -600,8 +796,117 @@ def _attach_watermark_scan(
         }
 
 
+def _is_readable_payload(text: str) -> bool:
+    """Return whether a decoded hidden payload contains only readable text/whitespace."""
+    return bool(text) and all(ch.isprintable() or ch in "\r\n\t" for ch in text)
+
+
+def _vs_char_to_byte(ch: str) -> int | None:
+    cp = ord(ch)
+    if 0xFE00 <= cp <= 0xFE0F:
+        return cp - 0xFE00
+    if 0xE0100 <= cp <= 0xE01EF:
+        return (cp - 0xE0100) + 16
+    return None
+
+
+def _decode_vs_bytes(chars: list[str]) -> str:
+    raw = bytes(b for ch in chars if (b := _vs_char_to_byte(ch)) is not None)
+    if not raw:
+        return ""
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+    return decoded if _is_readable_payload(decoded) else ""
+
+
+def attempt_decode_variation_selectors(occurrences: list) -> str:
+    """Try to decode Variation Selector smuggling (Paul Butler / Glassworm mapping)."""
+    vs_items = [f for f in occurrences if f.char in VARIATION_SELECTOR_CHARS]
+    if not vs_items:
+        return ""
+
+    chars = [f.char for f in vs_items]
+    decoded = _decode_vs_bytes(chars)
+    if decoded:
+        return decoded
+
+    # Handle payloads appended directly after an emoji's own U+FE0E/U+FE0F
+    # presentation selector (e.g. ❤️ + VS-encoded payload).
+    runs: list[list[str]] = []
+    prev_abs: int | None = None
+    for item in vs_items:
+        abs_i = getattr(item, "abs_i", None)
+        starts_new_run = not runs or (
+            abs_i is not None and prev_abs is not None and abs_i != prev_abs + 1
+        )
+        if starts_new_run:
+            runs.append([item.char])
+        else:
+            runs[-1].append(item.char)
+        prev_abs = abs_i
+
+    trimmed: list[str] = []
+    for run in runs:
+        if (
+            len(run) >= 2
+            and run[0] in ("\ufe0e", "\ufe0f")
+            and any(ch not in ("\ufe0e", "\ufe0f") for ch in run[1:])
+        ):
+            trimmed.extend(run[1:])
+        else:
+            trimmed.extend(run)
+    if trimmed != chars:
+        decoded = _decode_vs_bytes(trimmed)
+        if decoded:
+            return decoded
+
+    # Fallback: binary encoding using U+FE0E=0, U+FE0F=1.
+    bits = "".join("0" if ch == "\ufe0e" else "1" for ch in chars if ch in ("\ufe0e", "\ufe0f"))
+    if len(bits) >= 8:
+        raw = bytes(int(bits[i : i + 8], 2) for i in range(0, len(bits) - 7, 8))
+        try:
+            decoded = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            decoded = ""
+        if _is_readable_payload(decoded):
+            return decoded
+
+    return ""
+
+
+def attempt_decode_unicode_tags(occurrences: list) -> str:
+    """Try to decode Unicode Tag smuggling (U+E0000-U+E007F -> ASCII)."""
+    tag_chars = [f.char for f in occurrences if f.char in UNICODE_TAG_CHARS]
+    if not tag_chars:
+        return ""
+
+    segments: list[str] = []
+    current: list[str] = []
+    for ch in tag_chars:
+        cp = ord(ch)
+        if cp == 0xE0001:  # LANGUAGE TAG framing
+            continue
+        if cp == 0xE007F:  # CANCEL TAG delimiter
+            if current:
+                segments.append("".join(current))
+                current = []
+            continue
+        if 0xE0020 <= cp <= 0xE007E or cp in (0xE0009, 0xE000A, 0xE000D):
+            current.append(chr(cp - 0xE0000))
+        else:
+            return ""
+    if current:
+        segments.append("".join(current))
+    decoded = "\n".join(segments)
+    return decoded if _is_readable_payload(decoded) else ""
+
+
 def attempt_decode_zero_width(occurrences: list) -> str:
-    """Try to decode zero-width chars as binary (ZWS=0, ZWNJ/ZWJ=1)."""
+    """Try to decode zero-width chars as binary (ZWS=0, ZWNJ/ZWJ=1),
+    falling back to Variation Selector or Unicode Tag smuggling payloads.
+    """
     bits = ""
     for f in occurrences:
         if f.char == "\u200b":
@@ -609,21 +914,41 @@ def attempt_decode_zero_width(occurrences: list) -> str:
         elif f.char in ("\u200c", "\u200d"):
             bits += "1"
     if len(bits) >= 8:
-        chars = []
-        for i in range(0, len(bits) - 7, 8):
-            try:
-                chars.append(chr(int(bits[i : i + 8], 2)))
-            except Exception:
-                pass
-        decoded = "".join(chars)
-        if decoded.isprintable():
+        raw = bytes(int(bits[i : i + 8], 2) for i in range(0, len(bits) - 7, 8))
+        try:
+            decoded = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            decoded = raw.decode("latin-1")
+        if _is_readable_payload(decoded):
             return decoded
-    return ""
+
+    vs_decoded = attempt_decode_variation_selectors(occurrences)
+    if vs_decoded:
+        return vs_decoded
+
+    return attempt_decode_unicode_tags(occurrences)
 
 
 def _printable(text: str) -> str:
     """Stop names taken from scanned containers from driving the terminal."""
     return "".join(char if char.isprintable() else "?" for char in text)
+
+
+def _safe_terminal_payload(text: str) -> str:
+    """Render decoded payloads safely in terminal output while keeping readable escapes."""
+    out = []
+    for char in text:
+        if char == "\n":
+            out.append("\\n")
+        elif char == "\r":
+            out.append("\\r")
+        elif char == "\t":
+            out.append("\\t")
+        elif char.isprintable():
+            out.append(char)
+        else:
+            out.append("?")
+    return "".join(out)
 
 
 def print_results(results: dict, verbose: bool = False, decode: bool = False):
@@ -803,10 +1128,38 @@ def print_results(results: dict, verbose: bool = False, decode: bool = False):
                 )
             )
         if decode:
+            decoded_any = False
             decoded = attempt_decode_zero_width(zw)
-            if decoded:
-                print(color(f'\n    Possible decoded message: "{decoded}"', CYAN, BOLD))
-            else:
+            vs_decoded = attempt_decode_variation_selectors(zw)
+            tag_decoded = attempt_decode_unicode_tags(zw)
+            if vs_decoded:
+                print(
+                    color(
+                        f'\n    Possible decoded message (variation selectors): "{_safe_terminal_payload(vs_decoded)}"',
+                        CYAN,
+                        BOLD,
+                    )
+                )
+                decoded_any = True
+            if tag_decoded:
+                print(
+                    color(
+                        f'\n    Possible decoded message (unicode tags): "{_safe_terminal_payload(tag_decoded)}"',
+                        CYAN,
+                        BOLD,
+                    )
+                )
+                decoded_any = True
+            if decoded and decoded not in (vs_decoded, tag_decoded):
+                print(
+                    color(
+                        f'\n    Possible decoded message: "{_safe_terminal_payload(decoded)}"',
+                        CYAN,
+                        BOLD,
+                    )
+                )
+                decoded_any = True
+            if not decoded_any:
                 print(color(f"\n    Could not auto-decode — may use a custom encoding scheme", DIM))
 
     # Homoglyphs
@@ -1521,9 +1874,10 @@ THREAT_INFO = {
         "badge": "ZWC",
         "color": "var(--medium)",
         "what": (
-            "Invisible Unicode code points (U+200B, U+200C, U+200D, U+FEFF, etc.) that occupy "
-            "zero visual space. Completely undetectable in all editors, browsers, and renderers "
-            "-- and survive copy-paste into other documents."
+            "Invisible Unicode code points (zero-width characters U+200B-U+200F/U+FEFF/U+2060-U+2064, "
+            "Variation Selectors U+FE00-U+FE0F/U+E0100-U+E01EF used for emoji smuggling, and Unicode "
+            "Tags U+E0000-U+E007F used for ASCII smuggling) that occupy zero visual space. Completely "
+            "undetectable in editors, browsers, and renderers -- and survive copy-paste."
         ),
         "risks": [
             (
@@ -2042,7 +2396,7 @@ def generate_html_report(all_results, output_path, excluded=()):
                         f"<tr>"
                         f'<td><span class="off">0x{h.byte_off:08X}</span></td>'
                         f"<td><code>U+{ord(h.char):04X}</code></td>"
-                        f"<td>{h.name}</td>"
+                        f"<td>{escape(str(h.name))}</td>"
                         f'<td class="ctx">{escape(str(h.context))}</td>'
                         f"</tr>"
                         for h in grp
@@ -2139,7 +2493,7 @@ def generate_html_report(all_results, output_path, excluded=()):
                 f"<tr><td>{f.line}</td><td>{f.col}</td>"
                 f"<td><code>U+{ord(f.char):04X}</code></td>"
                 f'<td><span class="off">char:{f.abs_i}&nbsp;/&nbsp;byte:0x{f.byte_off:06X}</span></td>'
-                f"<td>{f.name}</td></tr>"
+                f"<td>{escape(str(f.name))}</td></tr>"
                 for f in r["zero_width"]
             )
             tbl = (
@@ -2174,7 +2528,7 @@ def generate_html_report(all_results, output_path, excluded=()):
                 + f"<td>{f.line}</td><td>{f.col}</td>"
                 f"<td><code>U+{ord(f.char):04X}</code></td>"
                 f'<td><span class="off">char:{f.abs_i}&nbsp;/&nbsp;byte:0x{f.byte_off:06X}</span></td>'
-                f"<td>{f.name}{'  -- TROJAN SOURCE' if f.char == chr(0x202E) else ''}</td></tr>"
+                f"<td>{escape(str(f.name))}{'  -- TROJAN SOURCE' if f.char == chr(0x202E) else ''}</td></tr>"
                 for f in r["other_suspicious"]
             )
             tbl = (

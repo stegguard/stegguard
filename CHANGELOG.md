@@ -5,6 +5,29 @@ the Python API, CLI contract, and versioned report schema.
 
 ## Unreleased
 
+## 0.7.0
+
+### Added
+
+- Detect, decode, and sanitize emoji/Unicode smuggling via Variation Selectors
+  (`U+FE00`–`U+FE0F`, `U+E0100`–`U+E01EF`) and Unicode Tags (`U+E0000`–`U+E007F`)
+  across text files, binary metadata, Office/EPUB/ODT documents, and ZIP
+  comments, while preserving legitimate single emoji presentation selectors,
+  CJK Ideographic Variation Sequences, standard ZWJ emoji sequences, and RGI
+  subdivision flags without false positives.
+- Add `variation_selectors` and `unicode_tags` channels to `stegguard decode` /
+  `decode_file()`, and surface decoded payloads in `stegguard detect -d`.
+- Export `stegguard.analyze_text()` for in-memory Unicode and whitespace
+  inspection without file dispatch.
+- Add 35 emoji-smuggling regression tests and 3 synthetic corpus cases in
+  `tests/corpus/manifest-v2.json`.
+
+### Changed
+
+- Tighten `sanitize --profile conservative` emoji joiner handling so `U+200D`
+  is preserved only inside standard Unicode 16.0 emoji ZWJ sequences
+  (`emoji-zwj-16.txt`), stripping spoofed emoji-ZWJ chains cleanly.
+
 ## 0.6.1
 
 - Preserve text detection and watermark findings in files containing malformed

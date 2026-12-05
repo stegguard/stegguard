@@ -18,11 +18,18 @@ from typing import Any, Iterable, Mapping
 from stegguard.binary_ops import decode_lsb, extract_metadata
 from stegguard.detector import (
     HOMOGLYPH_CHARS,
+    UNICODE_TAG_CHARS,
+    VARIATION_SELECTOR_CHARS,
     ZERO_WIDTH_CHARS,
     analyze_file,
+    attempt_decode_unicode_tags,
+    attempt_decode_variation_selectors,
     attempt_decode_zero_width,
+    is_legitimate_variation_selector,
     result_is_flagged,
     result_is_incomplete,
+    standard_emoji_joiner_indices,
+    standard_emoji_tag_indices,
 )
 from stegguard.formats import (
     BINARY_DECODE_FORMATS,
@@ -56,7 +63,9 @@ _BIDI_CHARS = {
 _HOMOGLYPH_REPLACEMENTS: dict[str, str | int | None] = {
     char: details[1] for char, details in HOMOGLYPH_CHARS.items()
 }
-_ZERO_WIDTH_PATTERN = re.compile("[" + "".join(ZERO_WIDTH_CHARS) + "]")
+_ZERO_WIDTH_PATTERN = re.compile(
+    "[" + "".join(ZERO_WIDTH_CHARS) + "\ufe00-\ufe0f\U000e0000-\U000e007f\U000e0100-\U000e01ef]"
+)
 _WORD_PATTERN = re.compile(r"[^\W\d_]+")
 _MARKDOWN_SUFFIXES = {".md", ".markdown", ".mdown", ".mkd", ".mdx"}
 _PROSE_SUFFIXES = _MARKDOWN_SUFFIXES | {".txt", ".rst", ".adoc", ".html", ".htm", ".svg", ".xml"}
@@ -95,15 +104,25 @@ def _is_script_letter(char: str, ranges: tuple[tuple[int, int], ...]) -> bool:
     return _in_ranges(char, ranges) and unicodedata.category(char)[0] in "LM"
 
 
-def _has_legitimate_use(text: str, index: int) -> bool:
+def _has_legitimate_use(
+    text: str,
+    index: int,
+    *,
+    standard_joiners: set[int] | None = None,
+    standard_tags: set[int] | None = None,
+) -> bool:
     """Return whether the conservative profile keeps the hidden character at index."""
     char = text[index]
     before = text[index - 1] if index else ""
     after = text[index + 1] if index + 1 < len(text) else ""
     if char == "\ufeff":
         return index == 0
-    if char == "\u200d" and _in_ranges(before, _EMOJI_RANGES) and _in_ranges(after, _EMOJI_RANGES):
-        return True
+    if char == "\u200d":
+        joiners = (
+            standard_emoji_joiner_indices(text) if standard_joiners is None else standard_joiners
+        )
+        if index in joiners:
+            return True
     if char in "\u200c\u200d":
         return _is_script_letter(before, _JOINING_SCRIPT_RANGES) and _is_script_letter(
             after, _JOINING_SCRIPT_RANGES
@@ -117,6 +136,11 @@ def _has_legitimate_use(text: str, index: int) -> bool:
             neighbor and unicodedata.bidirectional(neighbor) in ("R", "AL")
             for neighbor in (before, after)
         )
+    if char in VARIATION_SELECTOR_CHARS:
+        return is_legitimate_variation_selector(text, index)
+    if char in UNICODE_TAG_CHARS:
+        tags = standard_emoji_tag_indices(text) if standard_tags is None else standard_tags
+        return index in tags
     return False
 
 
@@ -210,9 +234,18 @@ def decode_file(
     except ValueError as exc:
         return _unsupported(source, raw, str(exc))
     findings = analyze_file(source, limits=policy)
-    decoded = attempt_decode_zero_width(findings.get("zero_width", []))
-    printable = sum(char.isprintable() for char in decoded)
+    zw_findings = findings.get("zero_width", [])
+    decoded = attempt_decode_zero_width(zw_findings)
+    printable = sum(char.isprintable() or char in "\r\n\t" for char in decoded)
     confidence = (printable / len(decoded) * 0.9) if decoded else 0.0
+    vs_decoded = attempt_decode_variation_selectors(zw_findings)
+    vs_printable = sum(char.isprintable() or char in "\r\n\t" for char in vs_decoded)
+    vs_confidence = (vs_printable / len(vs_decoded) * 0.9) if vs_decoded else 0.0
+    vs_occurrences = sum(1 for item in zw_findings if item.char in VARIATION_SELECTOR_CHARS)
+    tag_decoded = attempt_decode_unicode_tags(zw_findings)
+    tag_printable = sum(char.isprintable() or char in "\r\n\t" for char in tag_decoded)
+    tag_confidence = (tag_printable / len(tag_decoded) * 0.9) if tag_decoded else 0.0
+    tag_occurrences = sum(1 for item in zw_findings if item.char in UNICODE_TAG_CHARS)
     trailing_bits = ""
     for line in text.splitlines():
         match = re.search(r"[ \t]+$", line)
@@ -239,7 +272,17 @@ def decode_file(
         "zero_width": {
             "decoded": decoded,
             "confidence": confidence,
-            "occurrences": len(findings.get("zero_width", [])),
+            "occurrences": len(zw_findings),
+        },
+        "variation_selectors": {
+            "decoded": vs_decoded,
+            "confidence": vs_confidence,
+            "occurrences": vs_occurrences,
+        },
+        "unicode_tags": {
+            "decoded": tag_decoded,
+            "confidence": tag_confidence,
+            "occurrences": tag_occurrences,
         },
         "trailing_whitespace": {
             "decoded": trailing_decoded,
@@ -277,8 +320,18 @@ def _resolve_policy(
 
 
 def _remove_zero_width(text: str, conservative: bool) -> str:
+    if not conservative:
+        return _ZERO_WIDTH_PATTERN.sub("", text)
+    standard_joiners = standard_emoji_joiner_indices(text)
+    standard_tags = standard_emoji_tag_indices(text)
+
     def keep_or_remove(match: re.Match[str]) -> str:
-        keep = conservative and _has_legitimate_use(text, match.start())
+        keep = _has_legitimate_use(
+            text,
+            match.start(),
+            standard_joiners=standard_joiners,
+            standard_tags=standard_tags,
+        )
         return match.group() if keep else ""
 
     return _ZERO_WIDTH_PATTERN.sub(keep_or_remove, text)
@@ -360,10 +413,10 @@ def _sanitize_text(
         bidi_removed = sum(cleaned.count(char) for char in _BIDI_CHARS)
         cleaned = cleaned.translate({ord(char): None for char in _BIDI_CHARS})
 
-    zero_width_before = sum(cleaned.count(char) for char in ZERO_WIDTH_CHARS)
+    zero_width_before = len(_ZERO_WIDTH_PATTERN.findall(cleaned))
     if "zero_width" in channels:
         cleaned = _remove_zero_width(cleaned, conservative)
-    zero_width_preserved = sum(cleaned.count(char) for char in ZERO_WIDTH_CHARS)
+    zero_width_preserved = len(_ZERO_WIDTH_PATTERN.findall(cleaned))
 
     homoglyphs_before = sum(cleaned.count(char) for char in _HOMOGLYPH_REPLACEMENTS)
     if "homoglyphs" in channels:

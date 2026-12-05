@@ -423,18 +423,32 @@ def _scan_format_metadata(source: Path, raw: bytes) -> list[DetectionFinding]:
                         comment = archive.comment.decode("utf-8")
                     except UnicodeDecodeError:
                         comment = ""
-                    if "\u200b" in comment:
-                        findings.append(
-                            _finding(
-                                "METADATA",
-                                "decoded_metadata_marker",
-                                "Decoded archive comment contains a zero-width space.",
-                                1.0,
-                                location=f"text:1:{comment.index(chr(0x200B)) + 1}",
-                                evidence={"field": "archive_comment", "codepoint": "U+200B"},
-                                risk="medium",
+                    if comment:
+                        from stegguard.detector import iter_suspicious_invisible_chars
+
+                        invisible_hits = list(iter_suspicious_invisible_chars(comment))
+                        if invisible_hits:
+                            first_idx, first_char, first_name = invisible_hits[0]
+                            description = (
+                                "Decoded archive comment contains a zero-width space."
+                                if first_char == "\u200b" and len(invisible_hits) == 1
+                                else f"Decoded archive comment contains invisible Unicode ({first_name})."
                             )
-                        )
+                            findings.append(
+                                _finding(
+                                    "METADATA",
+                                    "decoded_metadata_marker",
+                                    description,
+                                    1.0,
+                                    location=f"text:1:{first_idx + 1}",
+                                    evidence={
+                                        "field": "archive_comment",
+                                        "codepoint": f"U+{ord(first_char):04X}",
+                                        "count": len(invisible_hits),
+                                    },
+                                    risk="medium",
+                                )
+                            )
                 if any(name.startswith("docProps/") for name in archive.namelist()):
                     fields.add("office_properties")
         except (OSError, zipfile.BadZipFile):
@@ -1136,7 +1150,7 @@ def _document_text_findings(
     limit: int,
     deadline: float,
 ) -> list[dict[str, Any]]:
-    from stegguard.detector import ZERO_WIDTH_CHARS
+    from stegguard.detector import iter_suspicious_invisible_chars
 
     root = _document_tree(raw)
     findings = []
@@ -1144,17 +1158,16 @@ def _document_text_findings(
         (element for element in root.iter() if element.tag.rsplit("}", 1)[-1] in tags), 1
     ):
         check_deadline(deadline)
-        for column, char in enumerate("".join(element.itertext()), 1):
-            if char not in ZERO_WIDTH_CHARS:
-                continue
+        element_text = "".join(element.itertext())
+        for char_index, char, name in iter_suspicious_invisible_chars(element_text):
             findings.append(
                 _finding(
                     "TEXT_PATTERN",
                     "document_text_marker",
                     "Decoded document text contains an invisible character.",
                     1.0,
-                    location=f"text:{index}:{column}",
-                    evidence={"codepoint": f"U+{ord(char):04X}"},
+                    location=f"text:{index}:{char_index + 1}",
+                    evidence={"codepoint": f"U+{ord(char):04X}", "name": name},
                     risk="medium",
                 ).to_dict()
             )
